@@ -61,6 +61,7 @@ pub struct Aarch64CoreDescription {
         gdb_feature_xml(AARCH64_CORE),
         register_map(AARCH64_CORE_REGISTER_MAP),
         pc_register(ArchRegister::Basic(BasicArchRegister::Aarch64(Aarch64Register::PC))),
+        address_type(u64),
         endianness(ArchEndian::LittleEndian)
     )]
     args: PhantomData<()>,
