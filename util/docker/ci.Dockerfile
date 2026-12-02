@@ -1,4 +1,5 @@
-FROM python:3.11-trixie@sha256:9153baea63f0b65f8cc4f5b2d064162326e25892a8a89bc543e0475c90471211
+FROM python:3.14-trixie@sha256:df8717a40a768f76b449c533b4ac1971d07dc922ea3da7104132d13d1a8683e3
+COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /usr/local/bin/uv
 
 LABEL org.opencontainers.image.source=https://github.com/styx-emulator/styx-emulator
 LABEL org.opencontainers.image.description="CI container for the Styx Emulator"
@@ -26,10 +27,7 @@ RUN apt-get update -yqq \
     protobuf-compiler \
     libprotobuf-dev \
     device-tree-compiler
-RUN python3 -m pip install -U \
-    virtualenv \
-    pip \
-    && python3 -m pip install -r /tmp/requirements.txt
+RUN uv pip install --system --no-cache -r /tmp/requirements.txt
 RUN curl -fsSL https://get.docker.com | sh
 
 RUN curl https://sh.rustup.rs -sSf | sh -s -- -y --default-toolchain ${RUST_VERSION} \
@@ -49,6 +47,4 @@ RUN cargo install --force --locked \
 
 # purge all the caches
 RUN rm -rf /var/lib/apt/lists/* \
-    && python3 -m pip cache purge \
-    && rm -rf ~/.cache/pip \
     && rm -rf ~/.cargo/{.crates*,*cache*,registry}

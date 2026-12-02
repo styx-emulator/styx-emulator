@@ -32,14 +32,7 @@ jobs:
         rustc --version
         sccache --version
         just --version
-        maturin --version
         uv --version
-
-    - name: Enter Virtual Environment
-      shell: bash
-      run: |
-        uv venv venv
-        . venv/bin/activate
 
     - name: Build
       shell: bash

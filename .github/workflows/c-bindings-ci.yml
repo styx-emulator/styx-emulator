@@ -32,15 +32,11 @@ jobs:
         uv --version
         clang --version
 
-    - name: Enter Virtual Environment
-      shell: bash
-      run: |
-        uv venv venv
-        . venv/bin/activate
-
     - name: Build
       shell: bash
       run: |
+        just mk-venv
+        . venv/bin/activate
         just c-bindings
 
     - name: clean

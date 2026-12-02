@@ -31,8 +31,7 @@ jobs:
     - name: Check runner tooling
       shell: bash
       run: |
-        python3 --version
-        python3 -m virtualenv --version
+        uv --version
         just --version
 
     - name: Site deps

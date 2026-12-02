@@ -39,10 +39,11 @@ c-bindings:
     cd styx/bindings/styx-c-api
     cargo build --release
 
-python-bindings:
+python-bindings: python-deps
     #!/usr/bin/env -S bash -e
+    venv_bin="$PWD/{{ venv-bin-path }}"
     cd styx/bindings/styx-py-api
-    maturin build
+    "$venv_bin/maturin" build --interpreter "$venv_bin/python"
 
 license-check: nogpl-check
     cargo xtask license -c
@@ -151,11 +152,17 @@ cargo-test-deps:
 docs-deps: python-deps llvm-coverage-test docs
 
 mk-venv:
-    python3 -m virtualenv -h > /dev/null || (echo "Please install python-virtualenv"; exit 1)
-    [ -d venv ] || python3 -m virtualenv venv
+    #!/usr/bin/env -S bash -e
+    python_version=$(cat .python-version)
+    if [[ ! -e venv && ! -L venv ]] || [[ -d venv && -z "$(ls -A venv)" ]]; then
+        uv venv --python "$python_version" venv
+    elif ! {{ py-path }} -c 'import sys; sys.exit(f"{sys.version_info.major}.{sys.version_info.minor}" != sys.argv[1])' "$python_version"; then
+        echo "Python version mismatch: please remove venv and rerun just mk-venv to create a Python $python_version environment." >&2
+        exit 1
+    fi
 
 python-deps: mk-venv
-    {{ py-path }} -m pip install -r requirements.txt
+    uv pip install --python {{ py-path }} -r requirements.txt
 
 rust-deps:
     cargo install --force --locked cargo-nextest@0.9.35 cargo-llvm-cov@0.6.16 cargo-valgrind@2.2.1 taplo-cli@0.9.3 cargo-hakari@0.9.35 git-cliff@2.7.0

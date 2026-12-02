@@ -54,14 +54,12 @@ jobs:
            curl \
            git \
            python3-dev \
-           python3-virtualenv \
-           python3-pip \
            gdb-multiarch \
            libclang-dev \
            protobuf-compiler
       - uses: actions/setup-python@v5
         with:
-          python-version: 3.x
+          python-version-file: .python-version
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:
@@ -105,14 +103,12 @@ jobs:
            curl \
            git \
            python3-dev \
-           python3-virtualenv \
-           python3-pip \
            gdb-multiarch \
            libclang-dev \
            protobuf-compiler
       - uses: actions/setup-python@v5
         with:
-          python-version: 3.x
+          python-version-file: .python-version
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         with:

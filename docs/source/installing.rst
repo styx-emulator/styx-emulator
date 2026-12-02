@@ -79,9 +79,7 @@ Installing from Source
 **NOTE**: ensure you install the dependencies before building the project from source:
 
 * ``Rust`` |rust-version|
-* ``Python`` > 3.9
-* ``python3-virtualenv``
-* ``python3-pip``
+* `uv <https://docs.astral.sh/uv/getting-started/installation/>`_ (uses Python 3.14 for the development environment)
 * ``protobuf-compiler`` (ensure that the lib is included, sometimes called eg. ``libprotobuf-dev`` on ubuntu based systems)
 * ``cmake``
 * ``gdb-multiarch`` (``gdb`` on RHEL systems)
@@ -90,16 +88,13 @@ Installing from Source
     :substitutions:
 
     git clone |repository_url|
+    cd styx-emulator
     cargo install just
     just setup
 
     # install python api into local virtual env
     . venv/bin/activate
-    pip install styx/bindings/styx-py-api
+    uv pip install styx/bindings/styx-py-api
 
     # now use the python api
-    $ python
-    Python 3.12.8 (main, Dec  6 2024, 00:00:00) [GCC 14.2.1 20240912 (Red Hat 14.2.1-3)] on linux
-    Type "help", "copyright", "credits" or "license" for more information.
-    >>> import styx_emulator
-    >>>
+    python -c 'import styx_emulator'
