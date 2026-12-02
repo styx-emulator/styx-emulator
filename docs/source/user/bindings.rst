@@ -13,13 +13,14 @@ Styx provides Python bindings of a portion of its API to enable developers to qu
 Installation
 ------------
 
-Styx Python bindings are available as a Python wheel. Use your favorite python package manager to install from sources, preferably in a virtual environment. Bulding the wheel requires rust, clang, cmake, protoc, and libprotobuf-dev to be installed.
+Styx Python bindings are available as a Python wheel. Building from source
+requires Rust, Clang, CMake, protoc, and libprotobuf-dev. Run these commands
+from the repository root to build and install the bindings into ``venv``.
 
 .. code-block:: console
 
-    python3 -m virtualenv venv
-    . venv/bin/activate
-    pip install ./styx/bindings/styx-py-api/
+    just mk-venv
+    uv pip install --python venv/bin/python ./styx/bindings/styx-py-api/
 
 
 Examples

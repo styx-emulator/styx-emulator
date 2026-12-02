@@ -1,7 +1,8 @@
 {
   "image": "ghcr.io/styx-emulator/styx-emulator/styx-ci:main",
   "mounts": [
-    "source=/var/run/docker.sock,target=/var/run/docker.sock,type=bind"
+    "source=/var/run/docker.sock,target=/var/run/docker.sock,type=bind",
+    "target=${containerWorkspaceFolder}/venv,type=volume"
   ],
   "containerEnv": {
     "IN_CONTAINER": "1"

@@ -81,7 +81,8 @@ If you have a cool idea, extra tool etc that doesn't currently have a place,
 
 #### pre-commit
 
-By default you should have the `pre-commit` hooks setup (running `pip install pre-commit && pre-commit install`). This will locally check the main lint step in CI.
+After running `just python-deps`, install the hooks with `venv/bin/pre-commit install`.
+This will locally check the main lint step in CI.
 
 #### pre-push
 
@@ -110,8 +111,7 @@ interacted with via the VSCode terminal, or externally through normal
 docker commands ex. `docker exec -it <container> /bin/bash`.  Styx is
 mounted at `/workspaces/styx-emulator` within the container.
 
-Note that using the remote development container will overwrite the local
-`venv/` directory.
+The development container keeps its `venv/` in a separate Docker volume.
 
 ![image](https://code.visualstudio.com/assets/docs/devcontainers/create-dev-container/container-edit-loop.png)
 

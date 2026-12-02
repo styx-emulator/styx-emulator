@@ -34,16 +34,12 @@ jobs:
           just --version
           uv --version
           ruff --version
-          python3 --version
 
-      - name: Enter Virtual Environment
-        run: |
-          uv venv venv
-          . venv/bin/activate
+      - name: Create virtual environment
+        run: just mk-venv
 
       - name: Lint Examples
         run: |
-          . venv/bin/activate
           cd styx/bindings/styx-py-api
           # ruff comes from the runner VM, pinned to 0.15.22 because newer
           # releases add lints that we currently fail. see #213

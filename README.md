@@ -146,7 +146,7 @@ To perform host development, you'll need somewhat recent versions of the followi
 
 - [direnv](https://direnv.net/)
 - A working rust installation (cargo will automatically install the correct versions)
-- `python` > 3.9 + `python3-virtualenv` + `python3-pip`
+- [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - [protobuf-compiler](https://grpc.io/docs/protoc-installation/) >= 21.5 and protbuf headers (libprotobuf-dev on debian based systems, protobuf-devel on RHEL/Fedora)
 - `cmake`
 
@@ -170,8 +170,14 @@ then install just and run the setup task
 cargo install just && just setup
 ```
 
-This will install a virtualenv at `./venv`. This will also install the `cargo`
-tools needed for `CI`, linting and testing. (See [justfile](./justfile)).
+This uses uv to install Python dependencies in `./venv` with Python 3.14
+from [`.python-version`](./.python-version). uv downloads a compatible Python
+if one is missing. To set up only the Python dependencies, run `just python-deps`.
+`just setup` also installs the Cargo tools needed for CI, linting and testing.
+
+Run `direnv allow` so the repository can set `PYO3_PYTHON` to the project
+interpreter. Launch your editor from the workspace with direnv loaded so
+rust-analyzer inherits that setting.
 
 ## Documentation
 
