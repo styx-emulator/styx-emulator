@@ -106,6 +106,7 @@ pub struct Mips64CpuTargetDescription {
         gdb_feature_xml(MIPS64_CPU),
         register_map(MIPS64_CPU_REGISTER_MAP),
         pc_register(ArchRegister::Basic(BasicArchRegister::Mips64(Mips64Register::Pc))),
+        address_type(u64),
         endianness(ArchEndian::BigEndian)
     )]
     args: PhantomData<()>,
@@ -127,6 +128,7 @@ pub struct Mips64CaviumTargetDescription {
         gdb_feature_xml(MIPS64_CPU),
         register_map(MIPS64_CPU_REGISTER_MAP),
         pc_register(ArchRegister::Basic(BasicArchRegister::Mips64(Mips64Register::Pc))),
+        address_type(u64),
         endianness(ArchEndian::BigEndian)
     )]
     args: PhantomData<()>,
