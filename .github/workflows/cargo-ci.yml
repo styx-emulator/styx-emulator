@@ -101,7 +101,7 @@ jobs:
     - name: Test
       shell: bash
       run: |
-        just cargo-test --profile ci
+        just cargo-test --all-features --profile ci
 
     # Useful for checking if lock files were not committed after change
     - name: Files are unmodified
