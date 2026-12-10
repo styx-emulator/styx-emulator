@@ -154,6 +154,7 @@ To perform host development, you'll need somewhat recent versions of the followi
 
 - `pre-commit`
 - `gdb-multiarch` (`gdb` on RHEL systems)
+- Device Tree Compiler (`dtc` on Fedora, `device-tree-compiler` on Debian and Ubuntu)
 
 ### Project Setup
 
