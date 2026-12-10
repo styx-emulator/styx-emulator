@@ -150,10 +150,12 @@ The `pre-commit` hooks can be run manually with `pre-commit run -a`.
 
 ### Running Tests
 
-The general test suite can be run by invoking `just test` from anywhere in the
-source-tree, this will run `cargo nextest` on the codebase, and then run all
-the doctests. You can always run `cargo test/nextest` etc. to only test the
-local crate.
+Run `just test` from anywhere in the source tree to test the Rust workspace,
+its doctests, and the C bindings. This suite runs without Python development
+libraries. To also check the Python bindings and their generated type stubs,
+run `just cargo-test-bindings` with the project Python environment configured.
+Use `cargo test` or `cargo nextest run` in a crate directory to test just that
+crate.
 
 In addition to the above tests the CI will also run:
 

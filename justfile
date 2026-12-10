@@ -52,11 +52,17 @@ license-check: nogpl-check
 nogpl-check:
     ./util/etc/gpl/nogpl-check
 
-full-cargo-test: cargo-test cargo-doc-test cargo-test-bindings
+full-cargo-test: cargo-test cargo-doc-test cargo-test-c-bindings
 cargo-test *ARGS: cargo-test-deps
     #!/usr/bin/env -S bash -e
     IGNORE_CRATES=`a=({{ DB_CONTAINER_CRATES }} {{ MACRO_CRATES }}); echo "${a[@]/#/--exclude }"`
-    cargo nextest run --workspace --lib --bins --tests --all-features $IGNORE_CRATES {{ARGS}} # no benches
+    # Exercise the native features without enabling the optional PyO3 bindings.
+    cargo nextest run --workspace --lib --bins --tests $IGNORE_CRATES \
+        --features all-peripherals,docimages,factory,serde,test-utils,trace,tracy,tui,unicorn-backend \
+        --features styx-integration-tests/tracing-tracy {{ARGS}}
+
+cargo-test-c-bindings:
+    cd styx/bindings && cargo test -p styx-c-api
 
 cargo-test-bindings:
     #!/usr/bin/env -S bash -e
