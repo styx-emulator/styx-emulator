@@ -442,13 +442,16 @@ impl BackendHelper<u64, Pcode> for PcodeBackend {
 
 impl CpuBackend for PcodeBackend {
     fn read_register_raw(&mut self, reg: ArchRegister) -> Result<RegisterValue, ReadRegisterError> {
-        let data = if reg == self.pc_register().variant() {
-            SizedValue::from_u128(self.pc()? as u128, 4)
-        } else {
-            RegisterManager::read_register(self, reg)
-                .map_err(|err| StyxCpuBackendError::GenericError(err.into()))
-                .context("could not read_register_raw")?
-        };
+        if reg == self.pc_register().variant() {
+            return reg
+                .register_value_enum()
+                .from_unsigned(self.pc()? as u128)
+                .ok_or_else(|| anyhow!("program counter does not fit in {reg}").into());
+        }
+
+        let data = RegisterManager::read_register(self, reg)
+            .map_err(|err| StyxCpuBackendError::GenericError(err.into()))
+            .context("could not read_register_raw")?;
 
         if let ArchRegister::Special(SpecialArchRegister::Arm(SpecialArmRegister::CoProcessor(r))) =
             reg
@@ -464,13 +467,15 @@ impl CpuBackend for PcodeBackend {
         reg: ArchRegister,
         value: RegisterValue,
     ) -> Result<(), WriteRegisterError> {
-        let sized_value: SizedValue = value.try_into().unwrap();
-
-        let pc_reg_variant = self.pc_register().variant();
-        if reg == pc_reg_variant {
-            self.set_pc(sized_value.to_u64().with_context(|| "too big")?)?;
+        if reg == self.pc_register().variant() {
+            let pc = value
+                .to_unsigned()
+                .and_then(|bits| u64::try_from(bits).ok())
+                .context("invalid program counter")?;
+            self.set_pc(pc)?;
         } else {
-            RegisterManager::write_register(self, reg, sized_value)?
+            let sized_value: SizedValue = value.try_into().context("invalid register value")?;
+            RegisterManager::write_register(self, reg, sized_value)?;
         }
 
         Ok(())

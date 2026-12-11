@@ -215,6 +215,38 @@ pub enum RegisterValue {
 #[error("bad")]
 pub struct ToU64Error;
 impl RegisterValue {
+    /// Return the integer bits of a plain register value.
+    ///
+    /// Returns `None` for special registers.
+    pub fn to_unsigned(self) -> Option<u128> {
+        Some(match self {
+            Self::u8(value) => value.into(),
+            Self::u16(value) => value.into(),
+            Self::u20(value) => value.value().into(),
+            Self::u32(value) => value.into(),
+            Self::u40(value) => value.value().into(),
+            Self::u64(value) => value.into(),
+            Self::u80(value) => value.value(),
+            Self::u128(value) => value,
+            Self::ArmSpecial(_) | Self::Ppc32Special(_) => return None,
+        })
+    }
+
+    /// Create a plain register value using the width of this value, `None` if they don't fit.
+    pub fn from_unsigned(self, bits: u128) -> Option<Self> {
+        Some(match self {
+            Self::u8(_) => Self::u8(bits.try_into().ok()?),
+            Self::u16(_) => Self::u16(bits.try_into().ok()?),
+            Self::u20(_) => Self::u20(u20::try_new(bits.try_into().ok()?).ok()?),
+            Self::u32(_) => Self::u32(bits.try_into().ok()?),
+            Self::u40(_) => Self::u40(u40::try_new(bits.try_into().ok()?).ok()?),
+            Self::u64(_) => Self::u64(bits.try_into().ok()?),
+            Self::u80(_) => Self::u80(u80::try_new(bits).ok()?),
+            Self::u128(_) => Self::u128(bits),
+            Self::ArmSpecial(_) | Self::Ppc32Special(_) => return None,
+        })
+    }
+
     pub fn try_to_u64(self) -> Result<u64, ToU64Error> {
         self.to_u64().ok_or(ToU64Error)
     }
@@ -984,13 +1016,8 @@ pub struct CpuRegister {
 impl CpuRegister {
     /// Size of the register in bytes
     pub fn byte_size(&self) -> NonZeroUsize {
-        (self.bit_size.get() / 8).try_into().unwrap_or_else(|_| {
-            warn!(
-                "Register `{}` byte size is reported as 0, using 4 as default",
-                self.name()
-            );
-            NonZeroUsize::new(4).unwrap()
-        })
+        NonZeroUsize::new(self.bit_size.get().div_ceil(8))
+            .unwrap_or_else(|| panic!("register {self:?} should have non zero size"))
     }
 
     pub fn register_value_enum(&self) -> RegisterValue {
@@ -1248,9 +1275,15 @@ pub trait GdbTargetDescription {
 /// Uses the [`gdb_target_description!`](macro@styx_macros::gdb_target_description)
 /// macro to derive boilerplate gdbstub impls.
 pub trait GdbRegistersHelper: gdbstub::arch::Registers {
-    fn register_tank(&self) -> Vec<(self::backends::ArchRegister, Self::ProgramCounter)>;
-
-    fn set_register_tank(&mut self, pairs: &[(CpuRegister, Self::ProgramCounter)]);
+    /// Visit each GDB register and its bytes in packet order.
+    ///
+    /// The register order and byte-slice widths must match those advertised
+    /// in `target.xml`. Each slice contains bytes in the target's byte order.
+    fn register_bytes(&self) -> impl Iterator<Item = (&CpuRegister, &[u8])>;
+    /// Visit each GDB register and its mutable bytes in packet order.
+    ///
+    /// Uses the same layout as [`Self::register_bytes`].
+    fn register_bytes_mut(&mut self) -> impl Iterator<Item = (&CpuRegister, &mut [u8])>;
 
     /// Converts the idx into the gdb array into the appropriate
     /// [`ArchRegister`](crate::arch::backends::ArchRegister)

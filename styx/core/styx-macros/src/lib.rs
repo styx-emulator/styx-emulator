@@ -376,6 +376,7 @@ enum Endianness {
 ///   of the register to the `styx`-defined `CpuRegister` struct, most easily obtainable from
 ///   the respective `<Arch>Registers::Register` enum
 /// - `pc_register` - the `styx` enum value that represents the pc register of the `gdb` target arch
+/// - `address_type` - the optional address integer type, defaulting to `u32`
 /// - `endianness` - the `styx_cpu::ArchEndian` variant mapping to the target
 ///
 ///
@@ -443,9 +444,7 @@ pub fn gdb_target_description(_args: TokenStream, item: TokenStream) -> TokenStr
 
     // The name of the trait that implements gdbstub::arch::Registers,
     let reg_impl_struct: Ident = format_ident!("{}RegistersImpl", input_name);
-    let reg_impl_struct_mod = format_ident!("{}_registers_impl", input_name);
     let reg_id_struct_name = format_ident!("{}RegId", input_name);
-    let pc_register_var_name = format_ident!("{}_PC_REGISTER", input_name);
 
     //
     // parse the input data
@@ -465,25 +464,10 @@ pub fn gdb_target_description(_args: TokenStream, item: TokenStream) -> TokenStr
         .map(|x| strts2!(x))
         .collect::<Vec<proc_macro2::TokenStream>>();
 
-    // choose which endianness to serialize registers with
-    let endian_specific_serialize = match options.endianness {
-        Endianness::BigEndian => {
-            quote! {for b in &val.to_be_bytes() { write_byte(Some(*b)); }}
-        }
-        Endianness::LittleEndian => {
-            quote! {for b in &val.to_le_bytes() { write_byte(Some(*b)); }}
-        }
-        _ => unreachable!("must have endianness selected"),
-    };
-
-    // choose which endianness to de-serialize registers with
-    let endian_specific_deserialize = match options.endianness {
-        Endianness::BigEndian => {
-            quote! {Self::ProgramCounter::from_be_bytes(next.try_into().unwrap())}
-        }
-        Endianness::LittleEndian => {
-            quote! {Self::ProgramCounter::from_le_bytes(next.try_into().unwrap())}
-        }
+    let address_type = options.address_type.unwrap_or_else(|| parse_quote!(u32));
+    let big_endian = match options.endianness {
+        Endianness::BigEndian => true,
+        Endianness::LittleEndian => false,
         _ => unreachable!("must have endianness selected"),
     };
 
@@ -540,136 +524,91 @@ pub fn gdb_target_description(_args: TokenStream, item: TokenStream) -> TokenStr
             }
         }
 
-        /// Wrapper around buffer to hold target register values.
+        /// Register bytes in GDB register packet order.
         ///
-        /// Implemented as a [`BTreeMap`](std::collections::BTreeMap)
-        /// for fast lookups and the ability to convert between `gdb` indicies,
-        /// `gdb-rsp` indicies that match the `target.xml`, and the internal
-        /// representation of registers a la `ArchRegister` .
+        /// This is really only used for serialization for gdb
+        /// so we store the register bytes packed. The exception
+        /// to this is the [`gdbstub::arch::Registers::pc()`] impl
+        /// that we have to provide.
         #[derive(Debug, Clone, Eq, PartialEq)]
         pub struct #reg_impl_struct {
-            reg_store: ::std::collections::BTreeMap<#arch_meta_registers, <Self as gdbstub::arch::Registers>::ProgramCounter>,
+            /// Register bytes in GDB register packet order.
+            bytes: Vec<u8>,
         }
 
-        /// Populate the inner [`BTreeMap`] with the registers that are found
-        /// in the input `register_map`, no other keys are ever inserted into
-        /// this [`BTreeMap`].
-        ///
-        /// [BTreeMap]: std::collections::BTreeMap
-        impl std::default::Default for #reg_impl_struct {
+        /// Allocate buffer to hold all registers, initialized to zero.
+        impl Default for #reg_impl_struct {
             fn default() -> Self {
+                let byte_count = #input_register_map.values()
+                    .map(|reg| reg.byte_size().get())
+                    .sum();
                 Self {
-                    reg_store: ::std::collections::BTreeMap::from_iter(
-                        #input_register_map
-                            .iter()
-                            .map(|(_, reg)| (reg.variant(), 0))
-                            .collect::<Vec<(
-                                #arch_meta_registers,
-                                <Self as gdbstub::arch::Registers>::ProgramCounter,
-                            )>>(),
-                    ),
+                    bytes: vec![0; byte_count],
                 }
             }
         }
 
-        impl #reg_impl_struct {
-            /// `styx`-known register that represents the current `PC`
-            #[allow(non_upper_case_globals)]
-            const #pc_register_var_name: #arch_meta_registers = #pc_register_value;
-        }
-
-        #[allow(non_snake_case)]
-        mod #reg_impl_struct_mod {
-            extern crate log;
-            use super::*;
-            impl crate::arch::GdbRegistersHelper for #reg_impl_struct {
-                fn set_register_tank(&mut self, pairs: &[(crate::arch::CpuRegister, Self::ProgramCounter)]) {
-                    for &(ref meta_reg, value) in pairs {
-                        // if the entry of `key` exists, then set the `value` to `value`
-                        self.reg_store.entry(meta_reg.variant()).and_modify(|inner_val| *inner_val = value);
-                    }
-                }
-
-                fn register_tank(&self) -> Vec<(#arch_meta_registers, Self::ProgramCounter)> {
-                    self.reg_store
-                    .iter()
-                    .map(|(&r, &v)| {
-                        ::log::trace!("Getting register: `{}`, value: `0x{:x}`", r, v);
-                        (r, v)
-                    })
-                    .collect()
-                }
-
-                /// Use the input `register_map` to convert between `gdb` and `styx`
-                /// known registr representative enum values
-                fn from_usize(reg: usize) -> Option<#arch_meta_registers> {
-                    if let Some(register) = #input_register_map.get(&reg) {
-                        Some(register.variant())
-                    } else {
-                        None
-                    }
-                }
+        impl crate::arch::GdbRegistersHelper for #reg_impl_struct {
+            fn register_bytes(&self) -> impl Iterator<Item = (&crate::arch::CpuRegister, &[u8])> {
+                let mut remaining = self.bytes.as_slice();
+                #input_register_map.values().map(move |reg| {
+                    let (bytes, rest) = remaining.split_at(reg.byte_size().get());
+                    remaining = rest;
+                    (reg, bytes)
+                })
             }
 
-            /// Implementation of gdbstub's
-            /// [Registers](https://docs.rs/gdbstub/0.6.6/gdbstub/arch/trait.Registers.html)
-            /// trait.
-            impl gdbstub::arch::Registers for #reg_impl_struct {
-                type ProgramCounter = u32;
+            fn register_bytes_mut(&mut self) -> impl Iterator<Item = (&crate::arch::CpuRegister, &mut [u8])> {
+                let mut remaining = self.bytes.as_mut_slice();
+                #input_register_map.values().map(move |reg| {
+                    let (bytes, rest) = std::mem::take(&mut remaining)
+                        .split_at_mut(reg.byte_size().get());
+                    remaining = rest;
+                    (reg, bytes)
+                })
+            }
 
-                fn pc(&self) -> Self::ProgramCounter {
-                    self.reg_store[&Self::#pc_register_var_name]
-                }
+            fn from_usize(reg: usize) -> Option<#arch_meta_registers> {
+                #input_register_map.get(&reg).map(crate::arch::CpuRegister::variant)
+            }
+        }
 
-                /// Serialize the registers buffer
-                fn gdb_serialize(&self, mut write_byte: impl FnMut(Option<u8>)) {
-                    ::log::trace!("gdb_serialize");
+        impl gdbstub::arch::Registers for #reg_impl_struct {
+            type ProgramCounter = #address_type;
 
-                    // serialize the entire register store
-                    for (_, reg) in #input_register_map.iter() {
-                        let reg_variant = reg.variant();
-                        let val = self.reg_store.get(&reg_variant).unwrap();
-                        ::log::trace!("Serialize: {}, `0x{:x}`", reg.variant(), val);
-                        #endian_specific_serialize
-                    }
-                }
-
-                /// Deserialize each register value (gdb -> reg_tank -> emulator).
-                fn gdb_deserialize(&mut self, mut bytes: &[u8]) -> Result<(), ()> {
-
-                    let reg_sz = std::mem::size_of::<Self::ProgramCounter>();
-                    ::log::trace!(
-                        "gdb_deserialize &[{};u8], reg_count: {}",
-                        bytes.len(),
-                        bytes.len() / reg_sz
-                    );
-
-                    // create an iterator function (next_reg)
-                    let mut next_reg = || {
-                        if bytes.len() < 4 {
-                            Err(())
+            fn pc(&self) -> Self::ProgramCounter {
+                use crate::arch::GdbRegistersHelper;
+                // Get the pc value. This is the only method that needs to actually
+                // parse into the buffer.
+                self.register_bytes()
+                    .find(|(reg, _)| reg.variant() == #pc_register_value)
+                    .map(|(_, bytes)| {
+                        let mut pc = [0; std::mem::size_of::<Self::ProgramCounter>()];
+                        let width = bytes.len().min(pc.len());
+                        if #big_endian {
+                            let start = pc.len() - width;
+                            pc[start..].copy_from_slice(&bytes[bytes.len() - width..]);
+                            Self::ProgramCounter::from_be_bytes(pc)
                         } else {
-                            let (next, rest) = bytes.split_at(reg_sz);
-                            bytes = rest;
-                            Ok(#endian_specific_deserialize)
+                            pc[..width].copy_from_slice(&bytes[..width]);
+                            Self::ProgramCounter::from_le_bytes(pc)
                         }
-                    };
+                    })
+                    .unwrap_or_default()
+            }
 
-                    // deserialize the entire register store
-                    for (_, reg) in #input_register_map.iter() {
-                        let val = self.reg_store.get_mut(&reg.variant()).unwrap();
-                        ::log::trace!("De-serialize: {}, `0x{:x}`", reg.variant(), val);
-                        *val = next_reg()?;
-                    }
-
-
-                    // make sure there is no extra data lying around
-                    if next_reg().is_ok() {
-                        return Err(());
-                    }
-
-                    Ok(())
+            fn gdb_serialize(&self, mut write_byte: impl FnMut(Option<u8>)) {
+                for &byte in &self.bytes {
+                    write_byte(Some(byte));
                 }
+            }
+
+            fn gdb_deserialize(&mut self, bytes: &[u8]) -> Result<(), ()> {
+                if bytes.len() != self.bytes.len() {
+                    return Err(());
+                }
+                self.bytes.copy_from_slice(bytes);
+                Ok(())
             }
         }
 
@@ -693,7 +632,7 @@ pub fn gdb_target_description(_args: TokenStream, item: TokenStream) -> TokenStr
         /// Implementation of
         /// [gdbstub - Arch](https://docs.rs/gdbstub/0.6.6/gdbstub/arch/trait.Arch.html)
         impl gdbstub::arch::Arch for #input_name {
-            type Usize = u32;
+            type Usize = #address_type;
             type Registers = #reg_impl_struct;
             type RegId = #reg_id_struct_name;
             type BreakpointKind = #target_breakpoint_kind;
@@ -706,6 +645,7 @@ pub fn gdb_target_description(_args: TokenStream, item: TokenStream) -> TokenStr
 /// A data structure for storing parsed attribute args for
 /// [`gdb_target_description`](macro@gdb_target_description)
 struct GdbArchOptions {
+    address_type: Option<Ident>,
     gdb_arch_name: String,
     /// Enum variant of register under `ArchRegister`
     pc_register: String,
@@ -746,6 +686,10 @@ impl GdbArchOptions {
 
         for meta in args_list {
             match meta {
+                Meta::List(meta) if meta.path.is_ident("address_type") => {
+                    opts.address_type = Some(meta.parse_args().expect("address integer type"));
+                }
+
                 // This is meant to parse something of the form:
                 // `register_map(TYPE_NAME_OF_REGISTER_MAP)`, where the `TYPE_NAME`
                 // is an ident / expression that points to the desired input map.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //! Functions/structs/enums to assist in running hexagon binaries. Used by the tester harness and main (command line).
 
-use styx_emulator::cpu::arch::hexagon::gdb_targets::HexagonHvxCpuTargetDescription;
+use styx_emulator::cpu::arch::hexagon::gdb_targets::HexagonCpuTargetDescription;
 use styx_emulator::prelude::gdb::{GDBOptions, GdbExecutor, GdbPluginParams, StepIRQs};
 use styx_emulator::prelude::styx_async::sync::broadcast;
 use styx_emulator::prelude::*;
@@ -42,14 +42,13 @@ pub fn setup_load_hexagon(
         .register_config(config);
 
     if let Some(debug) = debug {
+        // The Hexagon P-code backend does not expose the HVX registers.
         let gdb_params = GdbPluginParams::tcp("0.0.0.0", debug.gdb_remote_port, true);
         proc = proc.with_custom_executor(
-            GdbExecutor::<HexagonHvxCpuTargetDescription>::new(gdb_params)?.with_options(
-                GDBOptions {
-                    step_irqs: StepIRQs::Enabled,
-                    ..Default::default()
-                },
-            ),
+            GdbExecutor::<HexagonCpuTargetDescription>::new(gdb_params)?.with_options(GDBOptions {
+                step_irqs: StepIRQs::Enabled,
+                ..Default::default()
+            }),
         )
     }
 

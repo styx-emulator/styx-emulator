@@ -71,15 +71,12 @@ use gdbstub::{
     },
 };
 use itertools::Itertools;
-use num_traits::{FromPrimitive, ToPrimitive};
+use num_traits::ToPrimitive;
 use std::{collections::BTreeMap, marker::PhantomData, time::Instant};
 use styx_core::{
     arch::ArchitectureDef,
     core::VcpuCore,
-    cpu::{
-        arch::{CpuRegister, GdbRegistersHelper},
-        Arch, ArchEndian, TargetExitReason,
-    },
+    cpu::{arch::GdbRegistersHelper, Arch, ArchEndian, TargetExitReason},
     executor::time::GlobalDelta,
     hooks::CodeHook,
     plugins::Plugins,
@@ -208,8 +205,6 @@ where
     pub(crate) plugins: &'a mut Plugins,
     /// Per-vCPU execution mode, keyed by GDB Tid.
     pub(crate) resume_actions: BTreeMap<Tid, ExecMode>,
-    /// The emulator's core register size in bits (eg: 32 or 64)
-    pub(crate) reg_size: usize,
     /// Used to check if we are paused in a breakpoint etc. or not
     breakpoint_state: Arc<BreakpointManager>,
     /// Memory-write watchpoints requested by the gdb client. Owns the per-vCPU
@@ -244,14 +239,12 @@ where
         options: GDBOptions,
     ) -> Self {
         trace!("Creating TargetImpl");
-        let reg_size = vcpus[0].cpu.architecture().core_register_size();
         let num_vcpus = vcpus.len();
         Self {
             vcpus,
             core,
             plugins,
             resume_actions: Default::default(),
-            reg_size,
             breakpoint_state: Arc::new(BreakpointManager::default()),
             watchpoints: Arc::new(Watchpoints::new()),
             options,
@@ -753,44 +746,41 @@ where
     }
 }
 
-/// Registers must be de/serialized in the order specified by the architecture's
-/// `<target>.xml` as known and understood by gdb
+/// Encode a register in target byte order.
+fn encode_register(value: u128, endian: ArchEndian, bytes: &mut [u8]) {
+    let width = bytes.len().min(size_of::<u128>());
+    bytes.fill(0);
+    if endian.is_big() {
+        let start = bytes.len() - width;
+        bytes[start..].copy_from_slice(&value.to_be_bytes()[size_of::<u128>() - width..]);
+    } else {
+        bytes[..width].copy_from_slice(&value.to_le_bytes()[..width]);
+    }
+}
+
+/// Decode a value from a byte-stream from a given endianness.
 ///
-/// There is pre-packaged target description XML data accessible via `styx-util`
+/// This is used when gdb writes registers in target-endian order.
+fn decode_register(bytes: &[u8], endian: ArchEndian) -> u128 {
+    let mut padded = [0; 16];
+    if endian.is_big() {
+        padded[16 - bytes.len()..].copy_from_slice(bytes);
+        u128::from_be_bytes(padded)
+    } else {
+        padded[..bytes.len()].copy_from_slice(bytes);
+        u128::from_le_bytes(padded)
+    }
+}
+
+/// Handles bulk GDB register reads (`g`) and writes (`G`).
 ///
-/// ## Implementation notes:
+/// For `g`, gdbstub calls `read_registers` to fill the snapshot, then
+/// `gdb_serialize` to send it. For `G`, gdbstub calls `gdb_deserialize`
+/// to fill the snapshot from the packet, then `write_registers` to apply it.
 ///
-/// - `impl Registers for TargetImpl` would have negated the need
-///   for the `reg_tank` buffer, but it was a more tangled option as
-///   `Registers` also needs Default + Debug + Clone + PartialEq
-///
-/// - gdbstub always calls `Target::read_registers()` followed by a
-///   call to `gdb_serialize` - making this StyxReg struct just an intermediate
-///   buffer serving no purpose. The trait impl could go on TargetImpl, however
-///   the trait is defined to also implement `Eq` and `PartialEq`, making it
-///   a little less tempting
-///
-/// When writing registers from the gdb client
-///     1) Target::Registers::gdb_deserialize
-///     2) Target::write_registers()
-/// When reading registers from the gdb client
-///     1) Target::write_registers()
-///     2) Target::Registers::gdb_deserialize
-///
-/// deserialize:
-/// - Specifically, take the values from GDB, and put them in the reg_tank
-///
-/// This seems to only get called if
-/// [`target::ext::base::single_register_access::SingleRegisterAccessOps`]
-/// is not supported.
-///
-/// The call flow is:
-///     - write register from gdb client (ex: set $r0 = 0xdead)
-///     - this method called (Target::Registers::gdb_deserialize)
-///     - Target::write_registers
-///     - Target::read_registers
-///     - Target::Registers::gdb_serialize
-///
+/// The register map must agree with the order and widths advertised in
+/// `target.xml`. Styx's bundled XML descriptions are available in
+/// `styx_util::gdb_xml`.
 impl<'a, GdbArchImpl> target::ext::base::multithread::MultiThreadBase
     for TargetImpl<'a, GdbArchImpl>
 where
@@ -798,53 +788,65 @@ where
     GdbArchImpl::Registers: styx_core::cpu::arch::GdbRegistersHelper,
     GdbArchImpl::RegId: super::GdbArchIdSupportTrait,
 {
-    /// Read the target's registers
-    ///
-    /// We just copy the registers results into the regs struct
-    /// gdbstub calls this function, and then calls gdb_serialize with
-    /// each value in the reg data struct
+    /// Read the full GDB register file.
     fn read_registers(
         &mut self,
         regs: &mut GdbArchImpl::Registers,
         tid: Tid,
     ) -> TargetResult<(), Self> {
-        let idx = tid_to_index(tid);
-        // get a copy of all the registers in the machine
-        // TODO: remove the unnecessary clone
-        let backend_regs: Vec<(CpuRegister, GdbArchImpl::Usize)> = self.vcpus[idx]
-            .cpu
-            .register_values()
-            .iter()
-            .map(|(k, v)| (k.clone(), FromPrimitive::from_u32(*v).unwrap()))
-            .collect();
-        // update the backing reg store
-        regs.set_register_tank(&backend_regs);
+        let cpu = self.vcpus[tid_to_index(tid)].cpu.as_mut();
+        let endian = cpu.endian();
+        for (reg, bytes) in regs.register_bytes_mut() {
+            let value = cpu.read_register_raw(reg.variant()).map_err(|error| {
+                debug!("could not read register {}: {error}", reg.name());
+                TargetError::NonFatal
+            })?;
+            let bits = value.to_unsigned().ok_or(TargetError::NonFatal)?;
+            encode_register(bits, endian, bytes);
+        }
         Ok(())
     }
 
-    /// Write the target's registers.
-    ///
-    /// ie, for each register in the reg_tank, set the emulator's
-    /// corresponding register value
+    /// Validate the full GDB register file before writing changed values.
     fn write_registers(
         &mut self,
         regs: &GdbArchImpl::Registers,
         tid: Tid,
     ) -> TargetResult<(), Self> {
-        let idx = tid_to_index(tid);
-        // `regs` has a list of register values to set, so do so
-        for (reg, value) in regs.register_tank().iter() {
-            match self.reg_size {
-                32 => self.vcpus[idx]
-                    .cpu
-                    .write_register(*reg, ToPrimitive::to_u32(value).unwrap())
-                    .unwrap(),
-                64 => self.vcpus[idx]
-                    .cpu
-                    .write_register(*reg, ToPrimitive::to_u64(value).unwrap())
-                    .unwrap(),
-                _ => (),
+        let cpu = self.vcpus[tid_to_index(tid)].cpu.as_mut();
+        let endian = cpu.endian();
+
+        // backend register writes we will perform.
+        let mut queued_writes = Vec::new();
+        for (reg, bytes) in regs.register_bytes() {
+            let bits = decode_register(bytes, endian);
+            let current = cpu.read_register_raw(reg.variant()).map_err(|error| {
+                debug!(
+                    "could not read register {} before writing: {error}",
+                    reg.name()
+                );
+                TargetError::NonFatal
+            })?;
+            if current.to_unsigned() == Some(bits) {
+                // value is unchanged, don't add to write queue
+                continue;
             }
+
+            // Use the backend's numeric type. Some backends store registers
+            // such as MSP430X's 20-bit PC in a wider integer.
+            let value = reg
+                .register_value_enum()
+                .from_unsigned(bits)
+                .and_then(|_| current.from_unsigned(bits))
+                .ok_or(TargetError::NonFatal)?;
+            queued_writes.push((reg.variant(), value));
+        }
+
+        for (reg, value) in queued_writes {
+            cpu.write_register_raw(reg, value).map_err(|error| {
+                warn!("could not restore register {reg}: {error}");
+                TargetError::NonFatal
+            })?;
         }
         Ok(())
     }
@@ -1030,33 +1032,16 @@ where
         reg_id: GdbArchImpl::RegId,
         buf: &mut [u8],
     ) -> TargetResult<usize, Self> {
-        let idx = tid_to_index(tid);
-        trace!("read_register {:?} (vcpu {})", reg_id, idx);
-        // according to gdbstub docs, this should write to buf with target byte order
-        let cpu = self.vcpus[idx].cpu.as_mut();
-        let endian = cpu.endian();
-
-        match self.reg_size {
-            32 => {
-                let value = cpu.read_register::<u32>(reg_id).unwrap();
-                let bytes = match endian {
-                    ArchEndian::LittleEndian => value.to_le_bytes(),
-                    ArchEndian::BigEndian => value.to_be_bytes(),
-                };
-                buf.copy_from_slice(&bytes);
-                Ok(buf.len())
-            }
-            64 => {
-                let value = cpu.read_register::<u64>(reg_id).unwrap();
-                let bytes = match endian {
-                    ArchEndian::LittleEndian => value.to_le_bytes(),
-                    ArchEndian::BigEndian => value.to_be_bytes(),
-                };
-                buf.copy_from_slice(&bytes);
-                Ok(buf.len())
-            }
-            _ => Err(().into()),
-        }
+        let cpu = self.vcpus[tid_to_index(tid)].cpu.as_mut();
+        let value = cpu
+            .read_register_raw(reg_id.into())
+            .ok()
+            .and_then(|value| value.to_unsigned());
+        let Some(value) = value else {
+            return Ok(0);
+        };
+        encode_register(value, cpu.endian(), buf);
+        Ok(buf.len())
     }
 
     fn write_register(
@@ -1065,35 +1050,24 @@ where
         reg_id: GdbArchImpl::RegId,
         val: &[u8],
     ) -> TargetResult<(), Self> {
-        let idx = tid_to_index(tid);
-        trace!("write_register: {:?} (vcpu {})", reg_id, idx);
-
-        // Write is received in target endianness so we have to account for
-        // endian to get value
-        let v = match self.vcpus[idx].cpu.endian() {
-            ArchEndian::LittleEndian => u32::from_le_bytes(
-                val.try_into()
-                    .map_err(|_| TargetError::Fatal("invalid data"))?,
-            ),
-            ArchEndian::BigEndian => u32::from_be_bytes(
-                val.try_into()
-                    .map_err(|_| TargetError::Fatal("invalid data"))?,
-            ),
-        };
-
-        let write_result = match self.reg_size {
-            32 => self.vcpus[idx].cpu.write_register(reg_id, v),
-            64 => self.vcpus[idx].cpu.write_register(reg_id, v as u64),
-            _ => Ok(()),
-        };
-
-        match write_result {
-            Ok(_) => Ok(()),
-            Err(error) => {
-                warn!("write_register({:?}, {:?}): {}", reg_id, val, error);
-                Err(TargetError::NonFatal)
-            }
+        let cpu = self.vcpus[tid_to_index(tid)].cpu.as_mut();
+        let reg = reg_id.into();
+        let metadata = reg.register_value_enum();
+        if val.len() != metadata.to_bit_size().div_ceil(8) {
+            return Err(TargetError::NonFatal);
         }
+        let bits = decode_register(val, cpu.endian());
+        let actual_type = cpu
+            .read_register_raw(reg)
+            .map_err(|_| TargetError::NonFatal)?;
+        let value = metadata
+            .from_unsigned(bits)
+            .and_then(|_| actual_type.from_unsigned(bits))
+            .ok_or(TargetError::NonFatal)?;
+        cpu.write_register_raw(reg, value).map_err(|error| {
+            warn!("could not write register {reg}: {error}");
+            TargetError::NonFatal
+        })
     }
 }
 
@@ -1376,3 +1350,6 @@ where
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
